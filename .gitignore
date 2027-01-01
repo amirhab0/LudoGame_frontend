@@ -5,3 +5,6 @@ dist/
 .env.*.local
 *.tsbuildinfo
 .DS_Store
+*.keystore
+*.jks
+keystore.properties

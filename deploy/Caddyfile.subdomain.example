@@ -1,43 +1,57 @@
-# ── Option A: Subdomain deployment ─────────────────────────────────────────
-# Serve the frontend at https://play.amirhab.ir (or any subdomain), leaving
-# the existing https://ludo.amirhab.ir backend site block untouched.
+# ── Optional subdomain deployment (`play.amirhab.ir`) ───────────────────────
+# Serve only the frontend at https://play.amirhab.ir while leaving the existing
+# https://ludo.amirhab.ir backend site (API, WebSocket, /admin) untouched.
 #
-# Steps:
-#   1. Copy frontend/dist/* to /var/www/ludo/ on the VPS.
-#   2. Point play.amirhab.ir DNS to the VPS (A record) — direct if Caddy uses
-#      automatic HTTPS, or through ArvanCloud with a matching origin cert.
-#   3. Add this site block to /etc/caddy/Caddyfile (in addition to your
-#      existing ludo.amirhab.ir block).
-#   4. On the backend, add https://play.amirhab.ir to ALLOWED_ORIGINS in
-#      /home/ludo/ludo/.env and restart the ludo service:
-#         sudo systemctl restart ludo
-#   5. sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+# Requirements:
+#   1. DNS: point play.amirhab.ir (A/AAAA record) to the VPS IP. Use Caddy
+#      automatic HTTPS with ports 80/443 reachable, or front it with
+#      ArvanCloud using an origin certificate and keep the tls line below.
+#   2. Backend CORS: add https://play.amirhab.ir to ALLOWED_ORIGINS in
+#      /home/ludo/ludo/.env (keep existing origins), then restart the backend:
+#        sudo systemctl restart ludo
+#   3. Add the play.amirhab.ir site block below to /etc/caddy/Caddyfile
+#      alongside the existing ludo.amirhab.ir block and keep the existing
+#      global options block (trusted_proxies, etc.):
+#        sudo caddy validate --config /etc/caddy/Caddyfile
+#        sudo systemctl reload caddy
 #
-# The frontend still calls https://ludo.amirhab.ir for the API (the default
-# VITE_API_BASE_URL) — no frontend rebuild is needed if your API domain is
-# ludo.amirhab.ir. Otherwise create frontend/.env with VITE_API_BASE_URL and
-# run `npm run build` again.
+# The frontend calls https://ludo.amirhab.ir by default (committed
+# .env.production), so no rebuild is needed just to serve it on the subdomain.
+# Publish files with sudo ./deploy/deploy_web.sh (from the repo root).
+#
+# NOTE: re-running the backend's /home/ludo/ludo/deploy/setup_production.sh
+# overwrites /etc/caddy/Caddyfile. Re-apply the site blocks afterwards.
 
 play.amirhab.ir {
-	# For automatic HTTPS (DNS direct, ports 80/443 open) you can leave this out.
-	# For ArvanCloud CDN + origin cert, keep a tls line like the backend uses:
-	#   tls /etc/caddy/certs/play.amirhab.ir.crt /etc/caddy/certs/play.amirhab.ir.key
-	__TLS_LINE__
+    # Keep a TLS line like the backend uses when behind ArvanCloud:
+    #   tls /etc/caddy/certs/play.amirhab.ir.crt /etc/caddy/certs/play.amirhab.ir.key
+    # Omit the tls directive to let Caddy obtain automatic HTTPS certificates.
 
-	encode zstd gzip
+    encode zstd gzip
 
-	root * /var/www/ludo
-	try_files {path} /index.html
-	file_server
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+        -Server
+    }
 
-	@assets path /assets/* /favicon.svg
-	header @assets Cache-Control "public, max-age=31536000, immutable"
-	header /index.html Cache-Control "no-cache"
+    handle /assets/* {
+        root * /var/www/ludo
+        header Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
 
-	header {
-		X-Content-Type-Options nosniff
-		X-Frame-Options DENY
-		Referrer-Policy strict-origin-when-cross-origin
-		-Server
-	}
+    handle /favicon.svg {
+        root * /var/www/ludo
+        header Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
+
+    handle {
+        root * /var/www/ludo
+        try_files {path} /index.html
+        header Cache-Control "no-cache"
+        file_server
+    }
 }

@@ -1,58 +1,78 @@
-# ── Option B: Same-origin deployment (recommended) ─────────────────────────
-# Serve the Ludo frontend (dist/) and the API from https://ludo.amirhab.ir
-# No CORS change, no extra domain or certificate needed.
+# ── Same-origin deployment (recommended) ────────────────────────────────────
+# Frontend: https://ludo.amirhab.ir (static files from /var/www/ludo)
+# Backend:  https://ludo.amirhab.ir (FastAPI on 127.0.0.1:8000, service `ludo`)
 #
-# Steps:
-#   1. Copy frontend/dist/* to /var/www/ludo/ on the VPS.
-#   2. In /etc/caddy/Caddyfile, keep your existing global options block
-#      (trusted_proxies) and the tls line for ludo.amirhab.ir, and replace the
-#      site block contents with the one below.
-#   3. sudo caddy validate --config /etc/caddy/Caddyfile
-#   4. sudo systemctl reload caddy
+# No extra domain, certificate, or backend CORS change is needed: the browser
+# calls the API and WebSocket on the same origin that served the app.
 #
-# Note: re-running deploy/setup_production.sh overwrites /etc/caddy/Caddyfile
-# with the template from deploy/Caddyfile — re-apply this block if that happens.
-
-{
-	servers {
-		# Keep whatever trusted_proxies value your installer generated.
-		trusted_proxies static 0.0.0.0/0 ::/0
-	}
-}
+# Merge into /etc/caddy/Caddyfile:
+#   1. Publish the web build to /var/www/ludo (deploy/deploy_web.sh does this).
+#   2. Keep the server's existing global options block (including its
+#      trusted_proxies setting) and its existing TLS line for ludo.amirhab.ir.
+#      Do not add a second global options block.
+#   3. Replace/add the ludo.amirhab.ir site block below. Keep the existing TLS
+#      line from the server's Caddyfile, for example:
+#        tls /etc/caddy/certs/ludo.amirhab.ir.crt /etc/caddy/certs/ludo.amirhab.ir.key
+#      If Caddy obtains certificates automatically, simply omit the tls line
+#      (this file is valid Caddyfile syntax as-is with automatic HTTPS).
+#   4. sudo caddy validate --config /etc/caddy/Caddyfile
+#   5. sudo systemctl reload caddy
+#
+# Example of the server's existing global options block (for reference only;
+# keep the one already in /etc/caddy/Caddyfile, do not duplicate it):
+# {
+#     servers {
+#         trusted_proxies static 0.0.0.0/0 ::/0
+#     }
+# }
+#
+# NOTE: re-running the backend's /home/ludo/ludo/deploy/setup_production.sh
+# overwrites /etc/caddy/Caddyfile. Re-apply this site block afterwards.
 
 ludo.amirhab.ir {
-	# Keep your existing TLS line (ArvanCloud origin cert or automatic HTTPS):
-	#   tls /etc/caddy/certs/ludo.amirhab.ir.crt /etc/caddy/certs/ludo.amirhab.ir.key
-	# or leave an empty line here to let Caddy obtain/renew its own certificate.
-	__TLS_LINE__
+    # Keep the existing TLS directive from /etc/caddy/Caddyfile here, e.g.:
+    #   tls /etc/caddy/certs/ludo.amirhab.ir.crt /etc/caddy/certs/ludo.amirhab.ir.key
+    # or let Caddy obtain/renew the certificate automatically (no tls line).
 
-	encode zstd gzip
+    encode zstd gzip
 
-	# All backend routes go to FastAPI; everything else is the SPA.
-	@backend path /auth/* /games /games/* /players/* /ws/* /reports /reports/* /health /admin /admin/* /docs /docs/* /openapi.json /redoc /gems /gems/* /coins /coins/*
-	handle @backend {
-		reverse_proxy 127.0.0.1:8000
-	}
+    request_body {
+        max_size 1MB
+    }
 
-	handle {
-		root * /var/www/ludo
-		try_files {path} /index.html
-		file_server
-	}
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+        -Server
+    }
 
-	# Hashed Vite assets can be cached aggressively; index.html must revalidate.
-	@assets path /assets/* /favicon.svg
-	header @assets Cache-Control "public, max-age=31536000, immutable"
-	header /index.html Cache-Control "no-cache"
+    # Every current backend route goes to FastAPI; legacy /gems* and /coins*
+    # are kept for compatibility. /admin stays on the backend (not the SPA).
+    @backend path /auth/* /games /games/* /players /players/* /ws/* /feedback /feedback/* /notifications /notifications/* /reports /reports/* /health /admin /admin/* /docs /docs/* /openapi.json /redoc /gems /gems/* /coins /coins/*
+    handle @backend {
+        reverse_proxy 127.0.0.1:8000
+    }
 
-	request_body {
-		max_size 1MB
-	}
+    # Hashed Vite assets and the icon can be cached aggressively.
+    handle /assets/* {
+        root * /var/www/ludo
+        header Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
 
-	header {
-		X-Content-Type-Options nosniff
-		X-Frame-Options DENY
-		Referrer-Policy strict-origin-when-cross-origin
-		-Server
-	}
+    handle /favicon.svg {
+        root * /var/www/ludo
+        header Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
+
+    # SPA fallback (including index.html): always revalidate so new deploys
+    # take effect immediately. Client-side routes do not collide with API paths.
+    handle {
+        root * /var/www/ludo
+        try_files {path} /index.html
+        header Cache-Control "no-cache"
+        file_server
+    }
 }
