@@ -1,0 +1,58 @@
+# ── Option B: Same-origin deployment (recommended) ─────────────────────────
+# Serve the Ludo frontend (dist/) and the API from https://ludo.amirhab.ir
+# No CORS change, no extra domain or certificate needed.
+#
+# Steps:
+#   1. Copy frontend/dist/* to /var/www/ludo/ on the VPS.
+#   2. In /etc/caddy/Caddyfile, keep your existing global options block
+#      (trusted_proxies) and the tls line for ludo.amirhab.ir, and replace the
+#      site block contents with the one below.
+#   3. sudo caddy validate --config /etc/caddy/Caddyfile
+#   4. sudo systemctl reload caddy
+#
+# Note: re-running deploy/setup_production.sh overwrites /etc/caddy/Caddyfile
+# with the template from deploy/Caddyfile — re-apply this block if that happens.
+
+{
+	servers {
+		# Keep whatever trusted_proxies value your installer generated.
+		trusted_proxies static 0.0.0.0/0 ::/0
+	}
+}
+
+ludo.amirhab.ir {
+	# Keep your existing TLS line (ArvanCloud origin cert or automatic HTTPS):
+	#   tls /etc/caddy/certs/ludo.amirhab.ir.crt /etc/caddy/certs/ludo.amirhab.ir.key
+	# or leave an empty line here to let Caddy obtain/renew its own certificate.
+	__TLS_LINE__
+
+	encode zstd gzip
+
+	# All backend routes go to FastAPI; everything else is the SPA.
+	@backend path /auth/* /games /games/* /players/* /ws/* /reports /reports/* /health /admin /admin/* /docs /docs/* /openapi.json /redoc /gems /gems/* /coins /coins/*
+	handle @backend {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle {
+		root * /var/www/ludo
+		try_files {path} /index.html
+		file_server
+	}
+
+	# Hashed Vite assets can be cached aggressively; index.html must revalidate.
+	@assets path /assets/* /favicon.svg
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	header /index.html Cache-Control "no-cache"
+
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}

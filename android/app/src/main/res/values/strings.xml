@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">لودو</string>
+    <string name="title_activity_main">لودو</string>
+    <string name="package_name">ir.amirhab.ludo</string>
+    <string name="custom_url_scheme">ir.amirhab.ludo</string>
+</resources>
